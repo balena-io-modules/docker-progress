@@ -1,7 +1,16 @@
 import { PassThrough } from 'node:stream';
 import { expect } from 'chai';
 
-import { DockerProgress } from '../lib/index';
+import { DockerProgress, type PullPushOptions } from '../lib/index';
+
+const streamOf = (events: object[]) => {
+	const stream = new PassThrough();
+	for (const evt of events) {
+		stream.write(JSON.stringify(evt) + '\r\n');
+	}
+	stream.end();
+	return stream;
+};
 
 describe('awaitRegistryStream', () => {
 	it('pull() rejects when the Docker response stream emits an error', async () => {
@@ -120,15 +129,6 @@ describe('isBalenaEngine', () => {
 
 describe('digest extraction', () => {
 	const digest = `sha256:${'a'.repeat(64)}`;
-
-	const streamOf = (events: object[]) => {
-		const stream = new PassThrough();
-		for (const evt of events) {
-			stream.write(JSON.stringify(evt) + '\r\n');
-		}
-		stream.end();
-		return stream;
-	};
 
 	it('pull() resolves with the digest from the `Digest: <digest>` status', async () => {
 		const mockDocker = {
@@ -553,5 +553,63 @@ describe('balena-engine pull progress', () => {
 
 		expect(events[0]).to.have.property('percentage', 100);
 		expect(events[0].totalProgress).to.match(/ 100%$/);
+	});
+});
+
+describe('awaitRegistryStream error events', () => {
+	const pullWith = async (events: object[], options?: PullPushOptions) => {
+		const mockDocker = {
+			version: async () => ({ Version: '20.10.0' }),
+			pull: async () => streamOf(events),
+		};
+		const dp = new DockerProgress({ docker: mockDocker as any });
+		return await dp.pull('test-image', () => {}, options);
+	};
+
+	const pullError = async (events: object[]) => {
+		let err: any;
+		try {
+			await pullWith(events);
+		} catch (e) {
+			err = e;
+		}
+		expect(err).to.be.an.instanceOf(Error);
+		return err as Error;
+	};
+
+	it('pull() rejects on an error event with only an errorDetail', async () => {
+		const err = await pullError([
+			{ errorDetail: { message: 'manifest unknown' } },
+		]);
+		expect(err.message).to.equal('manifest unknown');
+	});
+
+	it('pull() prefers the error over the errorDetail message', async () => {
+		const err = await pullError([
+			{ error: 'error message', errorDetail: { message: 'detail message' } },
+		]);
+		expect(err.message).to.equal('error message');
+	});
+
+	it('pull() rejects on an error event with an empty error and an errorDetail', async () => {
+		const err = await pullError([
+			{ error: '', errorDetail: { message: 'boom' } },
+		]);
+		expect(err.message).to.equal('boom');
+	});
+
+	it('pull() rejects on an error event with an errorDetail without a message', async () => {
+		const err = await pullError([{ errorDetail: { code: 500 } }]);
+		expect(err.message).to.equal(
+			'Received an error event without a message (code 500)',
+		);
+	});
+
+	it('pull() ignores error events with ignoreProgressErrorEvents', async () => {
+		expect(
+			await pullWith([{ errorDetail: { message: 'manifest unknown' } }], {
+				ignoreProgressErrorEvents: true,
+			}),
+		).to.equal('');
 	});
 });
