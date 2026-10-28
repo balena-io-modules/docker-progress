@@ -12,6 +12,38 @@ const streamOf = (events: object[]) => {
 	return stream;
 };
 
+const endedStream = () => {
+	const stream = new PassThrough();
+	stream.end();
+	return stream;
+};
+
+// A DockerProgress whose engine records the options of each pull/push/build
+const getDocker = () => {
+	const received: any[] = [];
+	const mockDocker = {
+		version: async () => ({ Version: '20.10.0' }),
+		pull: async (_image: string, opts: any) => {
+			received.push(opts);
+			return endedStream();
+		},
+		getImage: () => ({
+			push: async (opts: any) => {
+				received.push(opts);
+				return endedStream();
+			},
+		}),
+		buildImage: async (_context: any, opts: any) => {
+			received.push(opts);
+			return endedStream();
+		},
+	};
+	return {
+		received,
+		dp: new DockerProgress({ docker: mockDocker as any }),
+	};
+};
+
 describe('awaitRegistryStream', () => {
 	it('pull() rejects when the Docker response stream emits an error', async () => {
 		const sourceStream = new PassThrough();
@@ -307,37 +339,6 @@ describe('build progress', () => {
 });
 
 describe('options', () => {
-	const endedStream = () => {
-		const stream = new PassThrough();
-		stream.end();
-		return stream;
-	};
-
-	const getDocker = () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async (_image: string, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-			getImage: () => ({
-				push: async (opts: any) => {
-					received.push(opts);
-					return endedStream();
-				},
-			}),
-			buildImage: async (_tarStream: any, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-		};
-		return {
-			received,
-			dp: new DockerProgress({ docker: mockDocker as any }),
-		};
-	};
-
 	it('does not send ignoreProgressErrorEvents to the engine', async () => {
 		const { dp, received } = getDocker();
 
@@ -666,22 +667,8 @@ describe('build() result', () => {
 });
 
 describe('pull/push options', () => {
-	const endedStream = () => {
-		const stream = new PassThrough();
-		stream.end();
-		return stream;
-	};
-
 	it('pull() passes the platform to the engine', async () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async (_image: string, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const { dp, received } = getDocker();
 
 		await dp.pull('alpine', () => {}, { platform: 'linux/arm64' });
 
@@ -689,17 +676,7 @@ describe('pull/push options', () => {
 	});
 
 	it('push() passes the tag to the engine', async () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			getImage: () => ({
-				push: async (opts: any) => {
-					received.push(opts);
-					return endedStream();
-				},
-			}),
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const { dp, received } = getDocker();
 
 		await dp.push('alpine', () => {}, { tag: 'v1' });
 
@@ -714,9 +691,7 @@ describe('build() context', () => {
 			version: async () => ({ Version: '20.10.0' }),
 			buildImage: async (file: any) => {
 				received.push(file);
-				const stream = new PassThrough();
-				stream.end();
-				return stream;
+				return endedStream();
 			},
 		};
 		const dp = new DockerProgress({ docker: mockDocker as any });
@@ -760,5 +735,22 @@ describe('pull progress with linked layers', () => {
 			downloadedPercentage: 50,
 			extractedPercentage: 50,
 		});
+	});
+});
+
+describe('build() registryconfig', () => {
+	it('accepts registries with a token rather than a username/password', async () => {
+		const { dp, received } = getDocker();
+
+		const options: BuildOptions = {
+			registryconfig: {
+				'registry.example.com': { registrytoken: 'token' },
+				'other.example.com': { identitytoken: 'token' },
+				'docker.io': { auth: 'dXNlcjpwYXNz' },
+			},
+		};
+		await dp.build(new PassThrough(), () => {}, options);
+
+		expect(received[0].registryconfig).to.deep.equal(options.registryconfig);
 	});
 });
