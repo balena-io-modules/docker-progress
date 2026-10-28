@@ -68,6 +68,13 @@ interface ApiTypes_PushResult {
 	Size: number;
 }
 
+// https://github.com/moby/moby/blob/v27.0.1/api/types/types.go#L462
+// https://github.com/moby/moby/blob/v27.0.1/builder/dockerfile/builder.go#L226
+// https://github.com/moby/moby/blob/v27.0.1/api/server/backend/build/backend.go#L85
+interface ApiTypes_BuildResult {
+	ID: string;
+}
+
 // https://github.com/opencontainers/image-spec/blob/v1.1.1/specs-go/v1/descriptor.go#L22
 interface ImageSpecV1_Descriptor {
 	/* MediaType is the media type of the object this schema refers to. */
@@ -126,6 +133,7 @@ interface JSONMessage {
 	aux?:
 		| ApiTypes_PushResult
 		| ApiTypesAuxProgress_ManifestPushedInsteadOfIndex
+		| ApiTypes_BuildResult
 		// eg. the base64 encoded BuildKit trace of `moby.buildkit.trace` events
 		// https://github.com/moby/moby/blob/v27.0.1/builder/builder-next/builder.go#L444
 		| string; // | json.RawMessage
@@ -140,6 +148,12 @@ function tryExtractDigestHashFromAux(evt: JSONMessage): string | undefined {
 	}
 	if ('selectedManifest' in evt.aux && evt.aux.selectedManifest?.digest) {
 		return evt.aux.selectedManifest.digest;
+	}
+}
+function tryExtractImageIdFromAux(evt: JSONMessage): string | undefined {
+	// The aux is not always an object, eg. BuildKit trace events have a string
+	if (evt.aux != null && typeof evt.aux === 'object' && 'ID' in evt.aux) {
+		return evt.aux.ID;
 	}
 }
 function tryParseDigestHashFromStatus(evt: JSONMessage): string | undefined {
@@ -173,14 +187,16 @@ async function awaitRegistryStream(
 	stream: NodeJS.ReadableStream,
 	onProgress: ProgressCallback,
 	ignoreErrorEvents: boolean,
-	// Builds stream the status of pulling their base images, including its
-	// `Digest: <digest>`, which is not the digest of the build result
-	parseStatusDigest: boolean,
+	// Pulls and pushes resolve with the digest of the image, builds with the ID
+	// of the built image as they have no digest. Builds can stream the pull of
+	// their base images, whose digest is not the result of the build
+	operation: 'pull' | 'push' | 'build',
 ): Promise<string> {
 	const JSONStream = await import('JSONStream');
 	return await new Promise((resolve, reject) => {
 		let contentHashFromAux: string | undefined;
 		let contentHashFromStatus: string | undefined;
+		let imageIdFromAux: string | undefined;
 		const jsonStream: NodeJS.ReadWriteStream = JSONStream.parse(undefined);
 
 		jsonStream.on('error', (error: Error) => {
@@ -191,9 +207,13 @@ async function awaitRegistryStream(
 		});
 		jsonStream.on('close', reject);
 		jsonStream.on('end', () => {
-			// We prefer the digest found in the structured event object otherwise
-			// we fallback to the one parsed from the logs.
-			resolve(contentHashFromAux ?? contentHashFromStatus ?? '');
+			if (operation === 'build') {
+				resolve(imageIdFromAux ?? '');
+			} else {
+				// We prefer the digest found in the structured event object otherwise
+				// we fallback to the one parsed from the logs.
+				resolve(contentHashFromAux ?? contentHashFromStatus ?? '');
+			}
 		});
 		jsonStream.on('data', (evt) => {
 			if (typeof evt !== 'object') {
@@ -204,14 +224,21 @@ async function awaitRegistryStream(
 				if ((evt.error || evt.errorDetail != null) && !ignoreErrorEvents) {
 					throw new Error(getErrorEventMessage(evt));
 				}
-				// try to extract the digest before forwarding the object
-				const auxDigest = tryExtractDigestHashFromAux(evt);
-				if (auxDigest != null) {
-					contentHashFromAux = auxDigest;
-				} else if (parseStatusDigest) {
-					const loggedDigest = tryParseDigestHashFromStatus(evt);
-					if (loggedDigest != null) {
-						contentHashFromStatus = loggedDigest;
+				// try to extract the result before forwarding the object
+				if (operation === 'build') {
+					const auxImageId = tryExtractImageIdFromAux(evt);
+					if (auxImageId != null) {
+						imageIdFromAux = auxImageId;
+					}
+				} else {
+					const auxDigest = tryExtractDigestHashFromAux(evt);
+					if (auxDigest != null) {
+						contentHashFromAux = auxDigest;
+					} else {
+						const loggedDigest = tryParseDigestHashFromStatus(evt);
+						if (loggedDigest != null) {
+							contentHashFromStatus = loggedDigest;
+						}
 					}
 				}
 				onProgress(evt);
@@ -800,7 +827,7 @@ export class DockerProgress {
 			stream,
 			onProgress,
 			ignoreErrorEvents,
-			true,
+			'pull',
 		);
 		return hash;
 	}
@@ -822,12 +849,15 @@ export class DockerProgress {
 			stream,
 			onProgress,
 			ignoreErrorEvents,
-			true,
+			'push',
 		);
 		return hash;
 	}
 
-	/** Build docker image calling onProgress with extended progress info regularly */
+	/**
+	 * Build docker image calling onProgress with extended progress info regularly,
+	 * resolving with the ID of the built image (or an empty string if unknown)
+	 */
 	async build(
 		tarStream: Stream.Readable,
 		onProgress: ProgressCallback,
@@ -869,7 +899,7 @@ export class DockerProgress {
 			stream,
 			onProgress,
 			ignoreErrorEvents,
-			false,
+			'build',
 		);
 
 		return hash;
