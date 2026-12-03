@@ -1,4 +1,38 @@
 - commits:
+    - subject: "awaitRegistryStream: Also fail on error events with only an errorDetail"
+      hash: 9c98896a3ac52469d71e5f9847941b3260182c98
+      body: >
+        Only the `error` field of the stream events was checked, which moby
+        marks
+
+        as deprecated in favour of `errorDetail` (and no longer has on the
+
+        api/types/jsonstream Message type, though the daemon still emits it for
+
+        compatibility). An engine or proxy only sending `errorDetail`, or an
+
+        empty `error` alongside it, would have had its errors ignored and the
+
+        pull/push/build resolve successfully.
+
+
+        An event is now an error when it has a non-empty `error` or any
+
+        `errorDetail`, even one without a message, as the docker CLI also fails
+
+        on any `errorDetail`. The rejection uses the `error`, else the
+
+        `errorDetail` message, else a generic message including the
+
+        `errorDetail` code.
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: Pagan Gazzard
+  version: 5.4.35
+  title: ""
+  date: 2026-12-03T23:48:22.182Z
+- commits:
     - subject: "balena pull: Report percentages for downloaded/extractedPercentage"
       hash: 090e987ef36b5c3cb1eafc7c74baec02f65dbd86
       body: |
