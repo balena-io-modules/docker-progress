@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { expect } from 'chai';
 
-import { DockerProgress, type PullPushOptions } from '../lib/index';
+import { DockerProgress, type PullPushOptions, type BuildOptions } from '../lib/index';
 
 const streamOf = (events: object[]) => {
 	const stream = new PassThrough();
@@ -611,5 +611,56 @@ describe('awaitRegistryStream error events', () => {
 				ignoreProgressErrorEvents: true,
 			}),
 		).to.equal('');
+	});
+});
+
+describe('build() result', () => {
+	const imageId = `sha256:${'b'.repeat(64)}`;
+
+	const buildWith = async (events: object[], options?: BuildOptions) => {
+		const mockDocker = {
+			version: async () => ({ Version: '20.10.0' }),
+			buildImage: async () => streamOf(events),
+		};
+		const dp = new DockerProgress({ docker: mockDocker as any });
+		return await dp.build(new PassThrough(), () => {}, options);
+	};
+
+	it('resolves with the ID of the image built by the classic builder', async () => {
+		expect(
+			await buildWith([
+				{ stream: 'Step 1/1 : FROM alpine' },
+				{ aux: { ID: imageId } },
+				{ stream: `Successfully built ${'b'.repeat(12)}` },
+			]),
+		).to.equal(imageId);
+	});
+
+	it('resolves with the ID of the image built by BuildKit', async () => {
+		expect(
+			await buildWith(
+				[
+					// BuildKit trace events have a base64 encoded protobuf as their aux
+					{ id: 'moby.buildkit.trace', aux: 'CmsKR3NoYTI1Ng==' },
+					{ id: 'moby.image.id', aux: { ID: imageId } },
+				],
+				{ version: '2' },
+			),
+		).to.equal(imageId);
+	});
+
+	it('resolves with the image ID rather than any digest in the build output', async () => {
+		expect(
+			await buildWith([
+				{ aux: { Digest: `sha256:${'a'.repeat(64)}` } },
+				{ aux: { ID: imageId } },
+			]),
+		).to.equal(imageId);
+	});
+
+	it('resolves with an empty string when there is no image ID', async () => {
+		expect(await buildWith([{ stream: 'Step 1/1 : FROM alpine' }])).to.equal(
+			'',
+		);
 	});
 });
