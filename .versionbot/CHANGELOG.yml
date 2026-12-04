@@ -1,4 +1,19 @@
 - commits:
+    - subject: "pull/push: Add typings for the pull `platform` and push `tag` options"
+      hash: 57bc5d710e117fc18e1ecc0be9b795f5679a1bc4
+      body: |
+        Both are passed through to the engine by dockerode, but the shared
+        `PullPushOptions` type did not allow them, so eg. pulling a specific
+        platform's image required a cast. Add `PullOptions`/`PushOptions` types
+        extending `PullPushOptions`, which remains exported.
+      footer:
+        Change-type: minor
+        change-type: minor
+      author: Pagan Gazzard
+  version: 5.6.0
+  title: ""
+  date: 2026-12-04T12:23:18.305Z
+- commits:
     - subject: "build: Resolve with the ID of the built image"
       hash: bf9a23fee8a7e192381918ebd561855e5a82ddd8
       body: |
