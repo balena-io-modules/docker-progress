@@ -1,4 +1,28 @@
 - commits:
+    - subject: "build: Resolve with the ID of the built image"
+      hash: bf9a23fee8a7e192381918ebd561855e5a82ddd8
+      body: |
+        build() resolved with a digest found in the build output, like
+        pull/push, but a build has no digest of its own, so it usually resolved
+        with an empty string, or with the digest of something else streamed
+        during the build. It now resolves with the image ID that both the
+        classic builder and BuildKit output as `aux: { ID }` once the image is
+        built, BuildKit as a `moby.image.id` event. For BuildKit this relies on
+        ca1dc83, which stopped its `moby.buildkit.trace` events, which have a
+        string aux, from failing the build.
+
+        awaitRegistryStream now takes the operation instead of the
+        `parseStatusDigest` flag and only looks for the result of that
+        operation: a digest for pull/push and the image ID for build, so a
+        digest streamed during a build can't be returned instead of the ID.
+      footer:
+        Change-type: minor
+        change-type: minor
+      author: Pagan Gazzard
+  version: 5.5.0
+  title: ""
+  date: 2026-12-04T01:29:30.196Z
+- commits:
     - subject: "awaitRegistryStream: Also fail on error events with only an errorDetail"
       hash: 9c98896a3ac52469d71e5f9847941b3260182c98
       body: >
