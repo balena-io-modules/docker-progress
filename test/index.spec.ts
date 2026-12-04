@@ -1,4 +1,4 @@
-import { PassThrough } from 'node:stream';
+import { PassThrough, Stream } from 'node:stream';
 import { expect } from 'chai';
 
 import { DockerProgress, type PullPushOptions, type BuildOptions } from '../lib/index';
@@ -12,16 +12,20 @@ const streamOf = (events: object[]) => {
 	return stream;
 };
 
+// A DockerProgress whose engine's pull() responds with the given stream
+const dockerProgressPulling = (stream: Stream) =>
+	new DockerProgress({
+		docker: {
+			version: async () => ({ Version: '20.10.0' }),
+			pull: async () => stream,
+		} as any,
+	});
+
 describe('awaitRegistryStream', () => {
 	it('pull() rejects when the Docker response stream emits an error', async () => {
 		const sourceStream = new PassThrough();
 
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () => sourceStream,
-		};
-
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const dp = dockerProgressPulling(sourceStream);
 
 		setTimeout(() => {
 			sourceStream.destroy(new Error('socket hang up'));
@@ -131,17 +135,13 @@ describe('digest extraction', () => {
 	const digest = `sha256:${'a'.repeat(64)}`;
 
 	it('pull() resolves with the digest from the `Digest: <digest>` status', async () => {
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () =>
-				streamOf([
-					{ status: 'Pulling from library/alpine', id: 'latest' },
-					{ status: `Digest: ${digest}` },
-					{ status: 'Status: Downloaded newer image for alpine:latest' },
-				]),
-		};
-
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const dp = dockerProgressPulling(
+			streamOf([
+				{ status: 'Pulling from library/alpine', id: 'latest' },
+				{ status: `Digest: ${digest}` },
+				{ status: 'Status: Downloaded newer image for alpine:latest' },
+			]),
+		);
 
 		expect(await dp.pull('alpine', () => {})).to.equal(digest);
 	});
@@ -197,12 +197,7 @@ describe('awaitRegistryStream premature close', () => {
 	it('pull() rejects when the Docker response stream closes without ending', async () => {
 		const sourceStream = new PassThrough();
 
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () => sourceStream,
-		};
-
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const dp = dockerProgressPulling(sourceStream);
 
 		setTimeout(() => {
 			sourceStream.write(
@@ -223,12 +218,7 @@ describe('awaitRegistryStream premature close', () => {
 	it('pull() still resolves when the Docker response stream ends', async () => {
 		const sourceStream = new PassThrough();
 
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () => sourceStream,
-		};
-
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const dp = dockerProgressPulling(sourceStream);
 
 		setTimeout(() => {
 			sourceStream.end(
@@ -414,12 +404,7 @@ describe('awaitRegistryStream invalid JSON', () => {
 	it('pull() rejects and destroys the Docker response stream on invalid JSON', async () => {
 		const sourceStream = new PassThrough();
 
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () => sourceStream,
-		};
-
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const dp = dockerProgressPulling(sourceStream);
 
 		setTimeout(() => {
 			sourceStream.write(
@@ -558,12 +543,11 @@ describe('balena-engine pull progress', () => {
 
 describe('awaitRegistryStream error events', () => {
 	const pullWith = async (events: object[], options?: PullPushOptions) => {
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async () => streamOf(events),
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
-		return await dp.pull('test-image', () => {}, options);
+		return await dockerProgressPulling(streamOf(events)).pull(
+			'test-image',
+			() => {},
+			options,
+		);
 	};
 
 	const pullError = async (events: object[]) => {
@@ -760,5 +744,45 @@ describe('pull progress with linked layers', () => {
 			downloadedPercentage: 50,
 			extractedPercentage: 50,
 		});
+	});
+});
+
+describe('awaitRegistryStream legacy streams', () => {
+	it('pull() rejects with an error when a legacy response stream closes without ending', async () => {
+		const sourceStream = new Stream();
+		const dp = dockerProgressPulling(sourceStream);
+
+		setTimeout(() => {
+			sourceStream.emit(
+				'data',
+				JSON.stringify({ status: 'Pulling fs layer', id: 'layer' }) + '\r\n',
+			);
+			sourceStream.emit('close');
+		}, 50);
+
+		let err: any;
+		try {
+			await dp.pull('test-image', () => {});
+		} catch (e) {
+			err = e;
+		}
+		expect(err).to.be.an.instanceOf(Error);
+		expect(err.code).to.equal('ERR_STREAM_PREMATURE_CLOSE');
+	});
+
+	it('pull() resolves when a legacy response stream ends', async () => {
+		const sourceStream = new Stream();
+		const dp = dockerProgressPulling(sourceStream);
+
+		setTimeout(() => {
+			sourceStream.emit(
+				'data',
+				JSON.stringify({ status: 'Pulling fs layer', id: 'layer' }) + '\r\n',
+			);
+			sourceStream.emit('end');
+			sourceStream.emit('close');
+		}, 50);
+
+		expect(await dp.pull('test-image', () => {})).to.equal('');
 	});
 });
