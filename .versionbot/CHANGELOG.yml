@@ -1,4 +1,20 @@
 - commits:
+    - subject: "pull: Fix linking a layer that has no extraction progress record yet"
+      hash: 75b560dbdb588b294d0f3cedfe46fcb77755a0c7
+      body: |
+        On a `Ready to download` event the download progress record of the layer
+        is linked to its extraction progress record. If that record did not
+        exist yet (no prior `Pulling fs layer` event for the layer), `undefined`
+        was stored, so calculating the progress threw a TypeError and aborted
+        the pull.
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: Pagan Gazzard
+  version: 5.6.2
+  title: ""
+  date: 2026-12-04T12:43:23.055Z
+- commits:
     - subject: "build: Accept any build context supported by dockerode"
       hash: f702a8c90c3f513952b932a9b2a12c6b0280f403
       body: >
