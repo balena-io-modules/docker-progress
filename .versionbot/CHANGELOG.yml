@@ -1,4 +1,21 @@
 - commits:
+    - subject: "awaitRegistryStream: Stop reporting progress after a failure"
+      hash: a823ffa5742030fabfaef5a92ced0dffbb22ec5a
+      body: |
+        When an error event was received or onProgress threw, the source stream
+        was destroyed and the promise rejected, but onProgress kept being called
+        after the operation had already failed: JSONStream still parsed and
+        emitted the remaining events of the chunk it was processing, and the
+        source still fed it every chunk it had already buffered, despite being
+        destroyed. Those events are now ignored.
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: Pagan Gazzard
+  version: 5.6.5
+  title: ""
+  date: 2026-12-07T15:54:18.408Z
+- commits:
     - subject: "awaitRegistryStream: Reject with an error when the JSON stream closes"
       hash: ba5622a7a0faad9fda7b397b70f0b1a49355bf24
       body: |
