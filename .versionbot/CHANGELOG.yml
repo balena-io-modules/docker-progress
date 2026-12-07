@@ -1,4 +1,33 @@
 - commits:
+    - subject: "build: Scale FROM pull progress into the share of its step"
+      hash: d94f0fdf112f12039f237dfccd1c0c6cb7927cb1
+      body: |
+        The pull progress of a FROM at step `n` of `total` was scaled as
+        `n * pullPercentage / total`, ie. from 0 rather than from the start of
+        the step, and then clamped to the progress at the start of the step.
+        For any FROM after the first step (eg. multi-stage builds) this hid most
+        of the pull progress, eg. at step 5/10 the overall progress stayed at
+        40% until the pull was 80% complete.
+
+        Scale it to `(100 * (n - 1) + pullPercentage) / total` instead, which is
+        unchanged for a FROM at step 1.
+
+        The step and total are captured when the FROM step starts, so events
+        that still reach its pull progress callback after the next step has
+        started can't push the progress into that step's share. Before 0ff616a
+        (`Step n/total` compared as strings) that happened after a FROM at step
+        9: step 10 kept the FROM's callback, giving eg. 83% rather than 75% at
+        step 10/12. Since 0ff616a a new `Step` line always replaces the callback
+        before its event is reported, so the capture is defensive and its test
+        also passes without it.
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: Pagan Gazzard
+  version: 5.6.3
+  title: ""
+  date: 2026-12-07T02:06:14.412Z
+- commits:
     - subject: "pull: Fix linking a layer that has no extraction progress record yet"
       hash: 75b560dbdb588b294d0f3cedfe46fcb77755a0c7
       body: |

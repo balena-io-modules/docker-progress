@@ -1,6 +1,6 @@
 {
   "name": "docker-progress",
-  "version": "5.6.2",
+  "version": "5.6.3",
   "description": "This module provides additional progress mechanics on top of dockerode",
   "repository": {
     "type": "git",
@@ -44,6 +44,6 @@
     "dockerode": ">=3.3.1"
   },
   "versionist": {
-    "publishedAt": "2026-12-04T12:43:23.148Z"
+    "publishedAt": "2026-12-07T02:06:14.483Z"
   }
 }
