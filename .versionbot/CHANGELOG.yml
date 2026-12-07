@@ -1,4 +1,21 @@
 - commits:
+    - subject: "awaitRegistryStream: Reject with an error when the JSON stream closes"
+      hash: ba5622a7a0faad9fda7b397b70f0b1a49355bf24
+      body: |
+        When the JSON stream closed before ending, the pull/push/build promise
+        rejected with `undefined` rather than an error. This happens with legacy
+        (non-`stream.Readable`) source streams, whose `.pipe()` destroys the
+        JSON stream when the source closes without ending. It now rejects with a
+        "Premature close" error with the `ERR_STREAM_PREMATURE_CLOSE` code that
+        Node uses for the same condition.
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: Pagan Gazzard
+  version: 5.6.4
+  title: ""
+  date: 2026-12-07T15:00:59.843Z
+- commits:
     - subject: "build: Scale FROM pull progress into the share of its step"
       hash: d94f0fdf112f12039f237dfccd1c0c6cb7927cb1
       body: |
