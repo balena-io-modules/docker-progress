@@ -1,4 +1,16 @@
 - commits:
+    - subject: Update dependency rimraf to v6.1.5
+      hash: a32966caa265e18f71eb885e397dd4d6d18521dc
+      body: |
+        Update rimraf from 6.1.4 to 6.1.5
+      footer:
+        Change-type: patch
+        change-type: patch
+      author: balena-renovate[bot]
+  version: 5.6.6
+  title: ""
+  date: 2026-12-19T01:09:21.398Z
+- commits:
     - subject: "awaitRegistryStream: Stop reporting progress after a failure"
       hash: a823ffa5742030fabfaef5a92ced0dffbb22ec5a
       body: |
