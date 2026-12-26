@@ -21,6 +21,13 @@ const dockerProgressPulling = (stream: Stream) =>
 		} as any,
 	});
 
+// The progress reporter for an engine, eg. `balena-engine`
+const getReporter = async (Engine?: string) => {
+	const mockDocker = { version: async () => ({ Version: '20.10.0', Engine }) };
+	const dp = new DockerProgress({ docker: mockDocker as any });
+	return await dp['getProgressReporter']();
+};
+
 describe('awaitRegistryStream', () => {
 	it('pull() rejects when the Docker response stream emits an error', async () => {
 		const sourceStream = new PassThrough();
@@ -252,12 +259,6 @@ describe('delta progress', () => {
 });
 
 describe('build progress', () => {
-	const getReporter = async () => {
-		const mockDocker = { version: async () => ({ Version: '20.10.0' }) };
-		const dp = new DockerProgress({ docker: mockDocker as any });
-		return await dp['getProgressReporter']();
-	};
-
 	it('tracks the pull progress of a FROM at step 10', async () => {
 		const reporter = await getReporter();
 		const events: any[] = [];
@@ -500,16 +501,8 @@ describe('build() with BuildKit', () => {
 });
 
 describe('balena-engine pull progress', () => {
-	const getReporter = async () => {
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0', Engine: 'balena-engine' }),
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
-		return await dp['getProgressReporter']();
-	};
-
 	it('reports the downloaded/extracted percentages rather than byte counts', async () => {
-		const reporter = await getReporter();
+		const reporter = await getReporter('balena-engine');
 		const events: any[] = [];
 		const onProgress = reporter.pullProgress((e) => events.push(e));
 
@@ -527,7 +520,7 @@ describe('balena-engine pull progress', () => {
 	});
 
 	it('does not report NaN when the total is 0', async () => {
-		const reporter = await getReporter();
+		const reporter = await getReporter('balena-engine');
 		const events: any[] = [];
 		const onProgress = reporter.pullProgress((e) => events.push(e));
 
@@ -539,7 +532,7 @@ describe('balena-engine pull progress', () => {
 	});
 
 	it('reports 0 when the first total is omitted', async () => {
-		const reporter = await getReporter();
+		const reporter = await getReporter('balena-engine');
 		const events: any[] = [];
 		const onProgress = reporter.pullProgress((e) => events.push(e));
 
@@ -555,7 +548,7 @@ describe('balena-engine pull progress', () => {
 	});
 
 	it('keeps the last percentage while the total is 0 or omitted', async () => {
-		const reporter = await getReporter();
+		const reporter = await getReporter('balena-engine');
 		const events: any[] = [];
 		const onProgress = reporter.pullProgress((e) => events.push(e));
 
@@ -578,7 +571,7 @@ describe('balena-engine pull progress', () => {
 	});
 
 	it('caps the percentage at 100 when current exceeds the total', async () => {
-		const reporter = await getReporter();
+		const reporter = await getReporter('balena-engine');
 		const events: any[] = [];
 		const onProgress = reporter.pullProgress((e) => events.push(e));
 
@@ -771,12 +764,6 @@ describe('build() context', () => {
 });
 
 describe('pull progress with linked layers', () => {
-	const getReporter = async () => {
-		const mockDocker = { version: async () => ({ Version: '20.10.0' }) };
-		const dp = new DockerProgress({ docker: mockDocker as any });
-		return await dp['getProgressReporter']();
-	};
-
 	it('links a layer that has not been added yet', async () => {
 		const reporter = await getReporter();
 		const events: any[] = [];
@@ -921,5 +908,85 @@ describe('awaitRegistryStream after a failure', () => {
 			expect(err.message).to.match(/onProgress failed$/);
 		}
 		expect(statuses).to.deep.equal(['Pulling from library/alpine']);
+	});
+});
+
+describe('progress events with a missing or partial progressDetail', () => {
+	it('pull progress ignores Downloading/Extracting events without progressDetail', async () => {
+		const reporter = await getReporter();
+		const events: any[] = [];
+		const onProgress = reporter.pullProgress((e) => events.push(e));
+
+		onProgress({ status: 'Pulling fs layer', id: 'layer' });
+		onProgress({ status: 'Downloading', id: 'layer' });
+		onProgress({ status: 'Extracting', id: 'layer' });
+
+		expect(events).to.have.length(3);
+		expect(events[2]).to.include({
+			downloadedPercentage: 0,
+			extractedPercentage: 0,
+		});
+	});
+
+	it('pull progress treats an omitted progressDetail.current as 0', async () => {
+		const reporter = await getReporter();
+		const events: any[] = [];
+		const onProgress = reporter.pullProgress((e) => events.push(e));
+
+		onProgress({ status: 'Pulling fs layer', id: 'layer' });
+		// The engine omits `current` when it is 0
+		onProgress({
+			status: 'Downloading',
+			id: 'layer',
+			progressDetail: { total: 50_000_000 },
+		});
+
+		expect(events[1]).to.have.property('downloadedPercentage', 0);
+		expect(events[1].progressDetail).to.deep.equal({
+			current: 0,
+			total: 50_000_000,
+		});
+	});
+
+	it('pull progress counts a layer whose progressDetail is empty', async () => {
+		const reporter = await getReporter();
+		const events: any[] = [];
+		const onProgress = reporter.pullProgress((e) => events.push(e));
+
+		onProgress({ status: 'Pulling fs layer', id: 'layer1' });
+		onProgress({ status: 'Pulling fs layer', id: 'layer2' });
+		onProgress({
+			status: 'Downloading',
+			id: 'layer1',
+			progressDetail: { current: 50_000_000, total: 50_000_000 },
+		});
+		// The engine sends an empty progressDetail when both values are 0
+		onProgress({ status: 'Downloading', id: 'layer2', progressDetail: {} });
+
+		expect(events[3]).to.have.property('downloadedPercentage', 50);
+		expect(events[3].progressDetail).to.deep.equal({});
+	});
+
+	it('push progress ignores Pushing events without progressDetail', async () => {
+		const reporter = await getReporter();
+		const events: any[] = [];
+		const onProgress = reporter.pushProgress((e) => events.push(e));
+
+		onProgress({ status: 'Preparing', id: 'layer' });
+		onProgress({ status: 'Pushing', id: 'layer' });
+
+		expect(events).to.have.length(2);
+		expect(events[1]).to.have.property('percentage', 0);
+	});
+
+	it('balena-engine pull progress ignores events without progressDetail', async () => {
+		const reporter = await getReporter('balena-engine');
+		const events: any[] = [];
+		const onProgress = reporter.pullProgress((e) => events.push(e));
+
+		onProgress({ id: 'Total' });
+
+		expect(events).to.have.length(1);
+		expect(events[0]).to.have.property('percentage', 0);
 	});
 });
