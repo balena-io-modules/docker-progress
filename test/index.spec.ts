@@ -21,6 +21,38 @@ const dockerProgressPulling = (stream: Stream) =>
 		} as any,
 	});
 
+const endedStream = () => {
+	const stream = new PassThrough();
+	stream.end();
+	return stream;
+};
+
+// A DockerProgress whose engine records the options of each pull/push/build
+const getDocker = () => {
+	const received: any[] = [];
+	const mockDocker = {
+		version: async () => ({ Version: '20.10.0' }),
+		pull: async (_image: string, opts: any) => {
+			received.push(opts);
+			return endedStream();
+		},
+		getImage: () => ({
+			push: async (opts: any) => {
+				received.push(opts);
+				return endedStream();
+			},
+		}),
+		buildImage: async (_context: any, opts: any) => {
+			received.push(opts);
+			return endedStream();
+		},
+	};
+	return {
+		received,
+		dp: new DockerProgress({ docker: mockDocker as any }),
+	};
+};
+
 describe('awaitRegistryStream', () => {
 	it('pull() rejects when the Docker response stream emits an error', async () => {
 		const sourceStream = new PassThrough();
@@ -348,37 +380,6 @@ describe('build progress', () => {
 });
 
 describe('options', () => {
-	const endedStream = () => {
-		const stream = new PassThrough();
-		stream.end();
-		return stream;
-	};
-
-	const getDocker = () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async (_image: string, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-			getImage: () => ({
-				push: async (opts: any) => {
-					received.push(opts);
-					return endedStream();
-				},
-			}),
-			buildImage: async (_tarStream: any, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-		};
-		return {
-			received,
-			dp: new DockerProgress({ docker: mockDocker as any }),
-		};
-	};
-
 	it('does not send ignoreProgressErrorEvents to the engine', async () => {
 		const { dp, received } = getDocker();
 
@@ -701,22 +702,8 @@ describe('build() result', () => {
 });
 
 describe('pull/push options', () => {
-	const endedStream = () => {
-		const stream = new PassThrough();
-		stream.end();
-		return stream;
-	};
-
 	it('pull() passes the platform to the engine', async () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			pull: async (_image: string, opts: any) => {
-				received.push(opts);
-				return endedStream();
-			},
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const { dp, received } = getDocker();
 
 		await dp.pull('alpine', () => {}, { platform: 'linux/arm64' });
 
@@ -724,17 +711,7 @@ describe('pull/push options', () => {
 	});
 
 	it('push() passes the tag to the engine', async () => {
-		const received: any[] = [];
-		const mockDocker = {
-			version: async () => ({ Version: '20.10.0' }),
-			getImage: () => ({
-				push: async (opts: any) => {
-					received.push(opts);
-					return endedStream();
-				},
-			}),
-		};
-		const dp = new DockerProgress({ docker: mockDocker as any });
+		const { dp, received } = getDocker();
 
 		await dp.push('alpine', () => {}, { tag: 'v1' });
 
@@ -749,9 +726,7 @@ describe('build() context', () => {
 			version: async () => ({ Version: '20.10.0' }),
 			buildImage: async (file: any) => {
 				received.push(file);
-				const stream = new PassThrough();
-				stream.end();
-				return stream;
+				return endedStream();
 			},
 		};
 		const dp = new DockerProgress({ docker: mockDocker as any });
@@ -921,5 +896,135 @@ describe('awaitRegistryStream after a failure', () => {
 			expect(err.message).to.match(/onProgress failed$/);
 		}
 		expect(statuses).to.deep.equal(['Pulling from library/alpine']);
+	});
+});
+
+describe('build() authconfig', () => {
+	it('passes the credentials as the registryconfig for the serveraddress', async () => {
+		const { dp, received } = getDocker();
+
+		await dp.build(new PassThrough(), () => {}, {
+			authconfig: {
+				username: 'user',
+				password: 'pass',
+				serveraddress: 'registry.example.com',
+			},
+		});
+
+		expect(received).to.have.length(1);
+		expect(received[0]).to.not.have.property('authconfig');
+		expect(received[0].registryconfig).to.deep.equal({
+			'registry.example.com': { username: 'user', password: 'pass' },
+		});
+	});
+
+	it('accepts every field of a registryconfig entry', async () => {
+		const { dp, received } = getDocker();
+
+		const options: BuildOptions[] = [
+			{
+				authconfig: {
+					identitytoken: 'token',
+					serveraddress: 'registry.example.com',
+				},
+			},
+			{
+				authconfig: {
+					username: 'user',
+					password: 'pass',
+					auth: 'dXNlcjpwYXNz',
+					email: 'user@example.com',
+					registrytoken: 'token',
+					serveraddress: 'registry.example.com',
+				},
+			},
+		];
+		for (const opts of options) {
+			await dp.build(new PassThrough(), () => {}, opts);
+		}
+
+		expect(received.map((opts) => opts.registryconfig)).to.deep.equal([
+			{ 'registry.example.com': { identitytoken: 'token' } },
+			{
+				'registry.example.com': {
+					username: 'user',
+					password: 'pass',
+					auth: 'dXNlcjpwYXNz',
+					email: 'user@example.com',
+					registrytoken: 'token',
+				},
+			},
+		]);
+	});
+
+	it('requires an authconfig that can be mapped in the typings', () => {
+		const options: BuildOptions[] = [
+			// @ts-expect-error serveraddress is required
+			{ authconfig: { username: 'user', password: 'pass' } },
+			{
+				authconfig: {
+					// @ts-expect-error the key form is not supported
+					key: 'key',
+					serveraddress: 'registry.example.com',
+				},
+			},
+		];
+		expect(options).to.have.length(2);
+	});
+
+	for (const [title, authconfig, error] of [
+		[
+			'without a serveraddress',
+			{ username: 'user', password: 'pass' },
+			/requires a serveraddress/,
+		],
+		['with only a key', { key: 'key' }, /key or base64/],
+		[
+			'with a key',
+			{ key: 'key', serveraddress: 'registry.example.com' },
+			/key or base64/,
+		],
+		[
+			'with a base64 encoded config',
+			{ base64: 'eyJ9', serveraddress: 'registry.example.com' },
+			/key or base64/,
+		],
+	] as const) {
+		for (const registryconfig of [
+			undefined,
+			{ 'other.example.com': { username: 'user', password: 'pass' } },
+		]) {
+			it(`rejects credentials ${title}${registryconfig ? ' alongside a registryconfig' : ''}`, async () => {
+				const { dp, received } = getDocker();
+
+				let err: any;
+				try {
+					await dp.build(new PassThrough(), () => {}, {
+						authconfig: authconfig as any,
+						registryconfig,
+					});
+				} catch (e) {
+					err = e;
+				}
+				expect(err).to.be.an.instanceOf(Error);
+				expect(err.message).to.match(error);
+				expect(received).to.have.length(0);
+			});
+		}
+	}
+
+	it('ignores an empty authconfig', async () => {
+		const { dp, received } = getDocker();
+		const registryconfig = {
+			'registry.example.com': { username: 'user', password: 'pass' },
+		};
+
+		await dp.build(new PassThrough(), () => {}, { authconfig: {} as any });
+		await dp.build(new PassThrough(), () => {}, {
+			authconfig: {} as any,
+			registryconfig,
+		});
+
+		expect(received).to.deep.equal([{}, { registryconfig }]);
 	});
 });
